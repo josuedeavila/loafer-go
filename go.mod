@@ -1,4 +1,4 @@
-module github.com/justcodes/loafer-go/v2
+module github.com/josuedeavila/loafer-go/v2
 
 go 1.25
 

@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	"github.com/justcodes/loafer-go/v2/fake"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	"github.com/josuedeavila/loafer-go/v2/fake"
 )
 
 func BenchmarkManager_Run(b *testing.B) {

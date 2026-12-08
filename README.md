@@ -22,13 +22,13 @@ Loafer Go is a lightweight Go library designed for high-throughput and concurren
 ## 📦 Installation
 
 ```bash
-go get -u github.com/justcodes/loafer-go/v2
+go get -u github.com/josuedeavila/loafer-go/v2
 ```
 
 Import into your project:
 
 ```go
-import "github.com/justcodes/loafer-go/v2"
+import "github.com/josuedeavila/loafer-go/v2"
 ```
 
 ---

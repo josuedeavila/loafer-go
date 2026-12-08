@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	loafersqs "github.com/justcodes/loafer-go/v2/aws/sqs"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	loafersqs "github.com/josuedeavila/loafer-go/v2/aws/sqs"
 )
 
 // deleteCountingClient wraps a real SQSClient and records how many delete calls of each

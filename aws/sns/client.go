@@ -7,8 +7,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	awsSNS "github.com/aws/aws-sdk-go-v2/service/sns"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	loaferAWS "github.com/justcodes/loafer-go/v2/aws"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	loaferAWS "github.com/josuedeavila/loafer-go/v2/aws"
 )
 
 // NewClient instantiates a new sns client to be used on the SNS producer

@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	"github.com/justcodes/loafer-go/v2/aws"
-	"github.com/justcodes/loafer-go/v2/aws/sns"
-	"github.com/justcodes/loafer-go/v2/aws/sqs"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	"github.com/josuedeavila/loafer-go/v2/aws"
+	"github.com/josuedeavila/loafer-go/v2/aws/sns"
+	"github.com/josuedeavila/loafer-go/v2/aws/sqs"
 )
 
 const (
