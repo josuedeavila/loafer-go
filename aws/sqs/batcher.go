@@ -199,11 +199,12 @@ func (b *deleteBatcher) deleteOnce(ctx context.Context, pending []loafergo.Messa
 		return nil
 	}
 
-	return b.resolve(out, pending, last)
+	return b.resolve(ctx, out, pending, last)
 }
 
 // resolve dispatches the messages the batch settled and returns the retryable ones.
 func (b *deleteBatcher) resolve(
+	ctx context.Context,
 	out *sqs.DeleteMessageBatchOutput,
 	pending []loafergo.Message,
 	last bool,
@@ -220,12 +221,14 @@ func (b *deleteBatcher) resolve(
 		failed[i] = f
 	}
 
-	var retry []loafergo.Message
+	var retry, throttled []loafergo.Message
 	for i, msg := range pending {
 		f, bad := failed[i]
 		switch {
 		case !bad:
 			msg.Dispatch()
+		case last && isThrottling(deref(f.Code)):
+			throttled = append(throttled, msg)
 		case !retryable(f) || last:
 			// A sender fault (an invalid receipt handle, for instance) will not heal on a
 			// retry, and a retryable failure that outlasted the retries is given up too. The
@@ -238,7 +241,31 @@ func (b *deleteBatcher) resolve(
 		}
 	}
 
+	b.deleteEach(ctx, throttled)
 	return retry
+}
+
+// deleteEach is the way out for entries still throttled after every batch retry: the same
+// queue that throttles DeleteMessageBatch entries keeps accepting DeleteMessage, so each one
+// is deleted on its own instead of being left to the visibility timeout and redelivered.
+func (b *deleteBatcher) deleteEach(ctx context.Context, msgs []loafergo.Message) {
+	if len(msgs) == 0 {
+		return
+	}
+	b.logger.Log(fmt.Sprintf(
+		"delete_message_batch_throttled_fallback: queueUrl: %s; count: %d", b.queueURL, len(msgs),
+	))
+	for _, msg := range msgs {
+		handle := msg.Identifier()
+		_, err := b.sqs.DeleteMessage(ctx, &sqs.DeleteMessageInput{QueueUrl: &b.queueURL, ReceiptHandle: &handle})
+		if err != nil {
+			b.logger.Log(fmt.Sprintf(
+				"commit_message_error: %v; queueUrl: %s; message: %s; group_id: %s; identifier: %s",
+				err, b.queueURL, msg.Body(), msg.SystemAttributeByKey(messageGroupIDAttr), handle,
+			))
+		}
+		msg.Dispatch()
+	}
 }
 
 // discardInvalid drops messages without a receipt handle, which AWS would reject for the

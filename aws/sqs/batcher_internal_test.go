@@ -298,6 +298,90 @@ func TestDeleteBatcher_RetriesThrottledEntriesDespiteSenderFault(t *testing.T) {
 	}
 }
 
+func alwaysThrottleFirst(n int) responder {
+	return func(_ int, in *awsSqs.DeleteMessageBatchInput) (*awsSqs.DeleteMessageBatchOutput, error) {
+		out := &awsSqs.DeleteMessageBatchOutput{}
+		for i, e := range in.Entries {
+			if i < n {
+				out.Failed = append(out.Failed, types.BatchResultErrorEntry{
+					Id: e.Id, Code: aws.String("RequestThrottled"), SenderFault: true,
+				})
+				continue
+			}
+			out.Successful = append(out.Successful, types.DeleteMessageBatchResultEntry{Id: e.Id})
+		}
+		return out, nil
+	}
+}
+
+func singleDeletes(h *harness, err error) func() []string {
+	var mu sync.Mutex
+	var handles []string
+	h.client.On("DeleteMessage", mock.Anything, mock.Anything).Return(
+		func(_ context.Context, in *awsSqs.DeleteMessageInput,
+			_ ...func(*awsSqs.Options)) (*awsSqs.DeleteMessageOutput, error) {
+			mu.Lock()
+			handles = append(handles, *in.ReceiptHandle)
+			mu.Unlock()
+			return &awsSqs.DeleteMessageOutput{}, err
+		})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), handles...)
+	}
+}
+
+// Entries still throttled after every batch retry fall back to one DeleteMessage each,
+// instead of being left to the visibility timeout and redelivered.
+func TestDeleteBatcher_FallsBackToSingleDeletesWhenStillThrottled(t *testing.T) {
+	h := newHarness(t, 32, alwaysThrottleFirst(2))
+	deleted := singleDeletes(h, nil)
+
+	msgs := h.enqueue(3)
+	h.start()
+	require.Eventually(t, func() bool { return len(deleted()) == 2 }, flushTimeout, 2*time.Millisecond)
+
+	calls := h.calls()
+	require.Len(t, calls, 1+deleteRetryLimit, "the batch is retried before falling back")
+	assert.ElementsMatch(t, entryHandles(calls[0])[:2], deleted(), "only the throttled entries are deleted one by one")
+	for _, m := range msgs {
+		assert.True(t, dispatched(m))
+	}
+}
+
+func TestDeleteBatcher_SingleDeleteFallbackFailureStillDispatches(t *testing.T) {
+	h := newHarness(t, 32, alwaysThrottleFirst(1))
+	deleted := singleDeletes(h, errors.New("throttled again"))
+
+	msgs := h.enqueue(1)
+	h.start()
+	require.Eventually(t, func() bool { return len(deleted()) == 1 }, flushTimeout, 2*time.Millisecond)
+
+	// Not deleted, but dispatched: the message comes back through the visibility timeout.
+	require.Eventually(t, func() bool { return dispatched(msgs[0]) }, time.Second, 2*time.Millisecond)
+}
+
+// Non throttling sender faults are not worth a single delete either: an invalid receipt
+// handle fails the same way.
+func TestDeleteBatcher_OtherSenderFaultsDoNotFallBack(t *testing.T) {
+	h := newHarness(t, 32, func(_ int, in *awsSqs.DeleteMessageBatchInput) (
+		*awsSqs.DeleteMessageBatchOutput, error) {
+		return &awsSqs.DeleteMessageBatchOutput{Failed: []types.BatchResultErrorEntry{{
+			Id: in.Entries[0].Id, Code: aws.String("ReceiptHandleIsInvalid"), SenderFault: true,
+		}}}, nil
+	})
+	deleted := singleDeletes(h, nil)
+
+	msgs := h.enqueue(1)
+	h.start()
+	h.waitForCalls(1)
+
+	time.Sleep(50 * time.Millisecond)
+	assert.Empty(t, deleted())
+	assert.True(t, dispatched(msgs[0]))
+}
+
 func TestDeleteBatcher_BackoffGrowsAndStaysBounded(t *testing.T) {
 	for attempt := 1; attempt <= deleteRetryLimit+3; attempt++ {
 		d := retryDelay(attempt)
