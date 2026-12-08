@@ -3,6 +3,7 @@ package sqs
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strconv"
 	"sync"
 	"time"
@@ -18,10 +19,14 @@ const (
 	// It matches the ReceiveMessage MaxNumberOfMessages ceiling, so a full receive batch
 	// collapses into a single delete call.
 	maxDeleteBatchSize = 10
-	// deleteRetryLimit is how many extra attempts a batch gets after a server side failure.
-	deleteRetryLimit = 2
-	// deleteRetryBackoff is the base delay between delete attempts.
+	// deleteRetryLimit is how many extra attempts a batch gets after a retryable failure:
+	// a server side error or throttling.
+	deleteRetryLimit = 5
+	// deleteRetryBackoff is the delay ceiling before the first retry. It doubles on each
+	// attempt, up to maxDeleteRetryBackoff, so a throttled queue gets ~1.5s to recover.
 	deleteRetryBackoff = 50 * time.Millisecond
+	// maxDeleteRetryBackoff caps a single delay between delete attempts.
+	maxDeleteRetryBackoff = 800 * time.Millisecond
 	// flushTimeout bounds a flush, retries included. Flushes run detached from the route
 	// context, so this is what keeps a hung request from stalling the batcher forever.
 	flushTimeout = 5 * time.Second
@@ -221,10 +226,11 @@ func (b *deleteBatcher) resolve(
 		switch {
 		case !bad:
 			msg.Dispatch()
-		case f.SenderFault || last:
+		case !retryable(f) || last:
 			// A sender fault (an invalid receipt handle, for instance) will not heal on a
-			// retry. The message is left to the queue visibility timeout, as it already is
-			// today when DeleteMessage fails.
+			// retry, and a retryable failure that outlasted the retries is given up too. The
+			// message is left to the queue visibility timeout, as it already is today when
+			// DeleteMessage fails.
 			b.logEntryError(msg, f)
 			msg.Dispatch()
 		default:
@@ -253,8 +259,36 @@ func (b *deleteBatcher) discardInvalid(batch []loafergo.Message) []loafergo.Mess
 	return valid
 }
 
+// retryable reports whether a failed entry is worth another attempt. Throttling comes back
+// with SenderFault set, but it heals on its own: giving up on it leaves the message to the
+// visibility timeout, and an already processed message is redelivered.
+func retryable(f types.BatchResultErrorEntry) bool {
+	return !f.SenderFault || isThrottling(deref(f.Code))
+}
+
+func isThrottling(code string) bool {
+	switch code {
+	case "RequestThrottled", "ThrottlingException", "Throttling", "TooManyRequestsException":
+		return true
+	}
+	return false
+}
+
+// retryDelay is an exponential backoff with equal jitter: half of the ceiling is fixed and
+// the other half random, so pods throttled at the same moment do not retry in lockstep.
+func retryDelay(attempt int) time.Duration {
+	// Past the shift that reaches the cap the ceiling stays there, which also keeps a large
+	// attempt from overflowing the shift.
+	ceiling := maxDeleteRetryBackoff
+	if shift := attempt - 1; deleteRetryBackoff<<min(shift, 10) < maxDeleteRetryBackoff {
+		ceiling = deleteRetryBackoff << shift
+	}
+	half := ceiling / 2
+	return half + rand.N(half+1)
+}
+
 func (b *deleteBatcher) backoff(ctx context.Context, attempt int) {
-	timer := time.NewTimer(time.Duration(attempt) * deleteRetryBackoff)
+	timer := time.NewTimer(retryDelay(attempt))
 	defer timer.Stop()
 
 	select {

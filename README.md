@@ -129,6 +129,10 @@ Two things to know before enabling it:
 - **`Commit` becomes asynchronous.** It hands the message to the batcher and returns `nil`
   immediately, so the delete outcome is reported through the route logger instead of being
   returned to the manager.
+- **Failed entries are retried selectively.** Server side errors and throttling
+  (`RequestThrottled`, which SQS flags as a sender fault, notably on high throughput FIFO
+  queues) are retried up to 5 times with exponential backoff and jitter, ~1.5s in the worst
+  case. Other sender faults, such as an invalid receipt handle, are not retried.
 - **Handlers must be idempotent.** A delete still pending when the process dies means the
   message is redelivered — which is already true of SQS at-least-once delivery, but the
   window is slightly wider.

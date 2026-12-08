@@ -76,7 +76,7 @@ func (h *harness) calls() [][]types.DeleteMessageBatchRequestEntry {
 
 func (h *harness) waitForCalls(n int) {
 	h.t.Helper()
-	require.Eventually(h.t, func() bool { return len(h.calls()) >= n }, time.Second, 2*time.Millisecond)
+	require.Eventually(h.t, func() bool { return len(h.calls()) >= n }, flushTimeout, 2*time.Millisecond)
 }
 
 // enqueue pushes n messages.
@@ -261,6 +261,52 @@ func TestDeleteBatcher_SenderFaultIsNotRetried(t *testing.T) {
 	// Every message reaches a terminal state, including the failed one.
 	for _, m := range msgs {
 		assert.True(t, dispatched(m))
+	}
+}
+
+// SQS reports throttling per entry as RequestThrottled with SenderFault set. Unlike a bad
+// receipt handle it heals on its own, so the entry must be retried: leaving it to the
+// visibility timeout redelivers a message that was already processed.
+func TestDeleteBatcher_RetriesThrottledEntriesDespiteSenderFault(t *testing.T) {
+	h := newHarness(t, 32, func(call int, in *awsSqs.DeleteMessageBatchInput) (
+		*awsSqs.DeleteMessageBatchOutput, error) {
+		if call > 0 {
+			return allSuccessful(in), nil
+		}
+		out := allSuccessful(in)
+		out.Successful = out.Successful[2:]
+		for _, e := range in.Entries[:2] {
+			out.Failed = append(out.Failed, types.BatchResultErrorEntry{
+				Id:          e.Id,
+				Code:        aws.String("RequestThrottled"),
+				Message:     aws.String("Request is throttled"),
+				SenderFault: true,
+			})
+		}
+		return out, nil
+	})
+
+	msgs := h.enqueue(maxDeleteBatchSize)
+	h.start()
+	h.waitForCalls(2)
+
+	calls := h.calls()
+	require.Len(t, calls, 2)
+	assert.Equal(t, entryHandles(calls[0])[:2], entryHandles(calls[1]), "only the throttled entries are retried")
+	for _, m := range msgs {
+		assert.True(t, dispatched(m))
+	}
+}
+
+func TestDeleteBatcher_BackoffGrowsAndStaysBounded(t *testing.T) {
+	for attempt := 1; attempt <= deleteRetryLimit+3; attempt++ {
+		d := retryDelay(attempt)
+		ceiling := deleteRetryBackoff << (attempt - 1)
+		if ceiling > maxDeleteRetryBackoff {
+			ceiling = maxDeleteRetryBackoff
+		}
+		assert.GreaterOrEqual(t, d, ceiling/2, "attempt %d", attempt)
+		assert.LessOrEqual(t, d, ceiling, "attempt %d", attempt)
 	}
 }
 
