@@ -277,12 +277,12 @@ func isThrottling(code string) bool {
 // retryDelay is an exponential backoff with equal jitter: half of the ceiling is fixed and
 // the other half random, so pods throttled at the same moment do not retry in lockstep.
 func retryDelay(attempt int) time.Duration {
-	// Past the shift that reaches the cap the ceiling stays there, which also keeps a large
-	// attempt from overflowing the shift.
-	ceiling := maxDeleteRetryBackoff
-	if shift := attempt - 1; deleteRetryBackoff<<min(shift, 10) < maxDeleteRetryBackoff {
-		ceiling = deleteRetryBackoff << shift
+	// Doubling stops at the cap, which also keeps a large attempt from overflowing.
+	ceiling := deleteRetryBackoff
+	for i := 1; i < attempt && ceiling < maxDeleteRetryBackoff; i++ {
+		ceiling *= 2
 	}
+	ceiling = min(ceiling, maxDeleteRetryBackoff)
 	half := ceiling / 2
 	return half + rand.N(half+1)
 }
