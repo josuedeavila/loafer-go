@@ -10,9 +10,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sns/types"
 	"github.com/stretchr/testify/suite"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	"github.com/justcodes/loafer-go/v2/aws/sns"
-	"github.com/justcodes/loafer-go/v2/fake"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	"github.com/josuedeavila/loafer-go/v2/aws/sns"
+	"github.com/josuedeavila/loafer-go/v2/fake"
 )
 
 type producerSuite struct {

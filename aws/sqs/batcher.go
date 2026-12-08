@@ -11,7 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
 )
 
 const (

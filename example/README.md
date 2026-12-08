@@ -2,7 +2,7 @@
 
 This project demonstrates
 how to consume multiple AWS SQS queues
-using the [`loafer-go`](https://github.com/justcodes/loafer-go) library in a single service,
+using the [`loafer-go`](https://github.com/josuedeavila/loafer-go) library in a single service,
 with support for **SNS topics** (standard and FIFO) and **SQS consumers** running concurrently.
 
 It uses [LocalStack](https://github.com/localstack/localstack) to simulate AWS services locally via Docker Compose.
@@ -122,7 +122,7 @@ Message received handler3Fifo: {"Type": "Notification", "MessageId": "2a1922da-b
 
 ## 📚 References
 
-- 🔗 [loafer-go documentation](https://github.com/justcodes/loafer-go)
+- 🔗 [loafer-go documentation](https://github.com/josuedeavila/loafer-go)
 - 🔗 [LocalStack docs](https://docs.localstack.cloud/)
 - 🔗 [AWS SNS/SQS FIFO queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues.html)
 
@@ -140,6 +140,6 @@ docker compose down -v
 
 ## 💬 Support
 
-Open an issue or reach out at [github.com/justcodes/loafer-go](https://github.com/justcodes/loafer-go)
+Open an issue or reach out at [github.com/josuedeavila/loafer-go](https://github.com/josuedeavila/loafer-go)
 
 ---

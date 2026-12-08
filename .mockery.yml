@@ -8,4 +8,4 @@ inpackage: false
 all: true
 recursive: true
 packages:
-  github.com/justcodes/loafer-go/v2:
+  github.com/josuedeavila/loafer-go/v2:

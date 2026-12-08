@@ -9,7 +9,7 @@ import (
 
 	mock "github.com/stretchr/testify/mock"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
 )
 
 // NewRouter creates a new instance of Router. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.

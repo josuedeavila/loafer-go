@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
 )
 
 func TestRouteWithMaxMessages(t *testing.T) {

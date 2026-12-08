@@ -8,8 +8,8 @@ import (
 
 	awsAWS "github.com/aws/aws-sdk-go-v2/aws"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	"github.com/justcodes/loafer-go/v2/aws"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	"github.com/josuedeavila/loafer-go/v2/aws"
 )
 
 func TestDataType_String(t *testing.T) {

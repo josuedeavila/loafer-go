@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	"github.com/justcodes/loafer-go/v2/aws/sqs"
-	"github.com/justcodes/loafer-go/v2/fake"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	"github.com/josuedeavila/loafer-go/v2/aws/sqs"
+	"github.com/josuedeavila/loafer-go/v2/fake"
 )
 
 func stubHandler(ctx context.Context, m loafergo.Message) error {

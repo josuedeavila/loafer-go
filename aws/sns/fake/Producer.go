@@ -9,7 +9,7 @@ import (
 
 	mock "github.com/stretchr/testify/mock"
 
-	"github.com/justcodes/loafer-go/v2/aws/sns"
+	"github.com/josuedeavila/loafer-go/v2/aws/sns"
 )
 
 // NewProducer creates a new instance of Producer. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.

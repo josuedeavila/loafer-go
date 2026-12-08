@@ -5,9 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	loafergo "github.com/justcodes/loafer-go/v2"
-	loaferAWS "github.com/justcodes/loafer-go/v2/aws"
-	"github.com/justcodes/loafer-go/v2/aws/sqs"
+	loafergo "github.com/josuedeavila/loafer-go/v2"
+	loaferAWS "github.com/josuedeavila/loafer-go/v2/aws"
+	"github.com/josuedeavila/loafer-go/v2/aws/sqs"
 )
 
 func TestDataType_String(t *testing.T) {
