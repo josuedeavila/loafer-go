@@ -27,9 +27,14 @@ const (
 	deleteRetryBackoff = 50 * time.Millisecond
 	// maxDeleteRetryBackoff caps a single delay between delete attempts.
 	maxDeleteRetryBackoff = 800 * time.Millisecond
-	// flushTimeout bounds a flush, retries included. Flushes run detached from the route
-	// context, so this is what keeps a hung request from stalling the batcher forever.
+	// flushTimeout bounds one request of up to maxDeleteBatchSize entries, retries included.
+	// Flushes run detached from the route context, so this is what keeps a hung request from
+	// stalling the batcher forever. Each request gets its own budget: the retries of one do
+	// not eat into the next.
 	flushTimeout = 5 * time.Second
+	// singleDeleteTimeout bounds each DeleteMessage of the throttling fallback. It starts
+	// fresh, since the fallback only runs after the batch retries spent part of flushTimeout.
+	singleDeleteTimeout = 2 * time.Second
 	// messageGroupIDAttr is the FIFO group system attribute, used only for logging.
 	messageGroupIDAttr = "MessageGroupId"
 )
@@ -148,9 +153,7 @@ func (b *deleteBatcher) drainAll() []loafergo.Message {
 // flushDetached flushes on a context detached from ctx: a delete already taken off the queue
 // must not be aborted by the route shutting down, or the message is redelivered.
 func (b *deleteBatcher) flushDetached(ctx context.Context, batch []loafergo.Message) {
-	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
-	defer cancel()
-	b.flushPending(flushCtx, batch)
+	b.flushPending(context.WithoutCancel(ctx), batch)
 }
 
 // flushPending deletes every pending message, splitting it into requests of at most
@@ -161,9 +164,15 @@ func (b *deleteBatcher) flushPending(ctx context.Context, batch []loafergo.Messa
 		if n > maxDeleteBatchSize {
 			n = maxDeleteBatchSize
 		}
-		b.flush(ctx, batch[:n])
+		b.flushWithTimeout(ctx, batch[:n])
 		batch = batch[n:]
 	}
+}
+
+func (b *deleteBatcher) flushWithTimeout(ctx context.Context, batch []loafergo.Message) {
+	flushCtx, cancel := context.WithTimeout(ctx, flushTimeout)
+	defer cancel()
+	b.flush(flushCtx, batch)
 }
 
 // flush issues a single DeleteMessageBatch, retrying the entries that failed for server
@@ -257,7 +266,7 @@ func (b *deleteBatcher) deleteEach(ctx context.Context, msgs []loafergo.Message)
 	))
 	for _, msg := range msgs {
 		handle := msg.Identifier()
-		_, err := b.sqs.DeleteMessage(ctx, &sqs.DeleteMessageInput{QueueUrl: &b.queueURL, ReceiptHandle: &handle})
+		err := b.deleteOne(ctx, handle)
 		if err != nil {
 			b.logger.Log(fmt.Sprintf(
 				"commit_message_error: %v; queueUrl: %s; message: %s; group_id: %s; identifier: %s",
@@ -266,6 +275,15 @@ func (b *deleteBatcher) deleteEach(ctx context.Context, msgs []loafergo.Message)
 		}
 		msg.Dispatch()
 	}
+}
+
+// deleteOne runs on its own deadline, detached from the flush one, which the batch retries
+// may have nearly spent: a fallback cut short leaves the message to be redelivered.
+func (b *deleteBatcher) deleteOne(ctx context.Context, handle string) error {
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), singleDeleteTimeout)
+	defer cancel()
+	_, err := b.sqs.DeleteMessage(deleteCtx, &sqs.DeleteMessageInput{QueueUrl: &b.queueURL, ReceiptHandle: &handle})
+	return err
 }
 
 // discardInvalid drops messages without a receipt handle, which AWS would reject for the

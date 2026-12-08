@@ -362,6 +362,53 @@ func TestDeleteBatcher_SingleDeleteFallbackFailureStillDispatches(t *testing.T) 
 	require.Eventually(t, func() bool { return dispatched(msgs[0]) }, time.Second, 2*time.Millisecond)
 }
 
+// A flush budget nearly spent on batch retries must not cut the fallback short: each single
+// delete runs on a deadline of its own.
+func TestDeleteBatcher_SingleDeleteFallbackGetsAFreshDeadline(t *testing.T) {
+	h := newHarness(t, 32, succeedAll)
+	var live []bool
+	h.client.On("DeleteMessage", mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, _ *awsSqs.DeleteMessageInput,
+			_ ...func(*awsSqs.Options)) (*awsSqs.DeleteMessageOutput, error) {
+			live = append(live, ctx.Err() == nil)
+			return &awsSqs.DeleteMessageOutput{}, ctx.Err()
+		})
+
+	spent, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	msg := testMessage("handle-a")
+	h.batcher.deleteEach(spent, []loafergo.Message{msg})
+
+	assert.Equal(t, []bool{true}, live)
+	assert.True(t, dispatched(msg))
+}
+
+// The retries of one request must not eat into the budget of the next one in the same flush.
+func TestDeleteBatcher_EachRequestGetsItsOwnDeadline(t *testing.T) {
+	const slow = 20 * time.Millisecond
+	var deadlines []time.Time
+	client := new(fake.SQSClient)
+	client.On("DeleteMessageBatch", mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, in *awsSqs.DeleteMessageBatchInput,
+			_ ...func(*awsSqs.Options)) (*awsSqs.DeleteMessageBatchOutput, error) {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			deadlines = append(deadlines, deadline)
+			time.Sleep(slow)
+			return allSuccessful(in), nil
+		})
+	b := newDeleteBatcher(client, loafergo.NoOpLogger{}, testQueueURL, 32)
+
+	msgs := make([]loafergo.Message, 0, maxDeleteBatchSize+1)
+	for i := 0; i <= maxDeleteBatchSize; i++ {
+		msgs = append(msgs, testMessage("handle-"+string(rune('a'+i))))
+	}
+	b.flushDetached(context.Background(), msgs)
+
+	require.Len(t, deadlines, 2)
+	assert.GreaterOrEqual(t, deadlines[1].Sub(deadlines[0]), slow)
+}
+
 // Non throttling sender faults are not worth a single delete either: an invalid receipt
 // handle fails the same way.
 func TestDeleteBatcher_OtherSenderFaultsDoNotFallBack(t *testing.T) {
