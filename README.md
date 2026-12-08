@@ -133,8 +133,9 @@ Two things to know before enabling it:
   (`RequestThrottled`, which SQS flags as a sender fault, notably on high throughput FIFO
   queues) are retried up to 5 times with exponential backoff and jitter, ~1.5s in the worst
   case. Entries still throttled after that are deleted one by one with `DeleteMessage`, which
-  the queue keeps accepting. Other sender faults, such as an invalid receipt handle, are not
-  retried.
+  the queue keeps accepting. Each request of up to 10 entries gets its own 5s budget, and each
+  fallback delete its own 2s one. Other sender faults, such as an invalid receipt handle, are
+  not retried.
 - **Handlers must be idempotent.** A delete still pending when the process dies means the
   message is redelivered — which is already true of SQS at-least-once delivery, but the
   window is slightly wider.
