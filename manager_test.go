@@ -233,3 +233,62 @@ func TestManager_Run_GetMessagesTemporaryError(t *testing.T) {
 	assert.NoError(t, err)
 	router.AssertExpectations(t)
 }
+
+// closingRouter is a fake.Router that also implements loafergo.Closer.
+type closingRouter struct {
+	*fake.Router
+	closed chan struct{}
+}
+
+func (r *closingRouter) Close() { close(r.closed) }
+
+// Canceling ctx stops receiving, but a message a worker already took is handled to the end
+// on a live context and committed, and the route is closed only after that.
+func TestManager_Run_DrainsInFlightMessagesBeforeClosingTheRoute(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	router := &closingRouter{Router: new(fake.Router), closed: make(chan struct{})}
+	message := new(fake.Message)
+	logger := new(fake.Logger)
+	logger.On("Log", mock.Anything).Return()
+
+	handling := make(chan struct{})
+	var handlerCtxErr, committedBeforeClose error
+	router.On("Configure", mock.Anything).Return(nil)
+	router.On("WorkerPoolSize", mock.Anything).Return(int32(1))
+	router.On("RunMode", mock.Anything).Return(loafergo.Parallel)
+	router.On("GetMessages", mock.Anything, logger).Return([]loafergo.Message{message}, nil).Once()
+	router.On("GetMessages", mock.Anything, logger).Return(nil, context.Canceled).Maybe()
+	router.On("HandlerMessage", mock.Anything, message).Run(func(args mock.Arguments) {
+		close(handling)
+		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond)
+		handlerCtxErr = args.Get(0).(context.Context).Err()
+	}).Return(nil).Once()
+	router.On("Commit", mock.Anything, message).Run(func(mock.Arguments) {
+		select {
+		case <-router.closed:
+			committedBeforeClose = errors.New("route closed before the commit")
+		default:
+		}
+	}).Return(nil).Once()
+
+	manager := loafergo.NewManager(&loafergo.Config{Logger: logger, RetryTimeout: time.Second})
+	manager.RegisterRoute(router)
+
+	go func() {
+		<-handling
+		cancel()
+	}()
+
+	assert.NoError(t, manager.Run(ctx))
+	assert.NoError(t, handlerCtxErr, "the handler context was canceled")
+	assert.NoError(t, committedBeforeClose)
+	select {
+	case <-router.closed:
+	default:
+		t.Fatal("Run returned without closing the route")
+	}
+	router.AssertExpectations(t)
+}

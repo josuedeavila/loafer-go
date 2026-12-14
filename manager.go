@@ -10,6 +10,13 @@ import (
 
 const messageGroupID = "MessageGroupId"
 
+// Closer is implemented by routes that keep work going past Commit, such as deletes still
+// waiting to be sent. The manager closes a route once its workers are done, so nothing they
+// committed is lost on shutdown.
+type Closer interface {
+	Close()
+}
+
 // Manager coordinates multiple routes and startWorker pools.
 type Manager struct {
 	config *Config
@@ -40,6 +47,11 @@ func (m *Manager) GetRoutes() []Router {
 
 // Run the Manager distributing the startWorker pool by the number of routes.
 // Returns an error if no routes are registered.
+//
+// Canceling ctx stops receiving. Messages already handed to a worker are still handled and
+// committed, on a context that is not canceled, and Run returns only after that, once every
+// route implementing Closer was closed. Messages received but not yet handed to a worker are
+// left for redelivery. Bound the wait on the caller side if a handler may take too long.
 func (m *Manager) Run(ctx context.Context) error {
 	if len(m.routes) == 0 {
 		return ErrNoRoute
@@ -70,14 +82,26 @@ func (m *Manager) runRoute(ctx context.Context, r Router) {
 	workerCount := int(r.WorkerPoolSize(ctx))
 	messageChs := make([]chan Message, workerCount)
 
+	// A message a worker took is finished even if ctx is canceled meanwhile: aborting the
+	// handler halfway would only get the message redelivered and handled again.
+	workCtx := context.WithoutCancel(ctx)
+	var workers sync.WaitGroup
 	for i := 0; i < workerCount; i++ {
 		messageChs[i] = make(chan Message)
-		go m.startWorker(ctx, r, messageChs[i])
+		workers.Add(1)
+		go func(ch <-chan Message) {
+			defer workers.Done()
+			m.startWorker(workCtx, r, ch)
+		}(messageChs[i])
 	}
 
 	defer func() {
 		for _, ch := range messageChs {
 			close(ch)
+		}
+		workers.Wait()
+		if c, ok := r.(Closer); ok {
+			c.Close()
 		}
 	}()
 
