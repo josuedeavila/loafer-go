@@ -52,7 +52,7 @@ const (
 type deleteBatcher struct {
 	sqs      loafergo.SQSClient
 	logger   loafergo.Logger
-	in       chan loafergo.Message
+	in       chan []loafergo.Message
 	done     chan struct{}
 	queueURL string
 	mu       sync.RWMutex
@@ -69,15 +69,16 @@ func newDeleteBatcher(
 		sqs:      client,
 		logger:   logger,
 		queueURL: queueURL,
-		in:       make(chan loafergo.Message, capacity),
+		in:       make(chan []loafergo.Message, capacity),
 		done:     make(chan struct{}),
 	}
 }
 
-// enqueue hands a message to the batcher. It never blocks: it reports false when the
-// batcher is already shut down or its buffer is saturated, and the caller is then
-// expected to fall back to a single DeleteMessage call.
-func (b *deleteBatcher) enqueue(msg loafergo.Message) bool {
+// enqueue hands messages to the batcher as one unit, so they are not split across requests
+// by a flush racing the handover. It never blocks: it reports false when the batcher is
+// already shut down or its buffer is saturated, and the caller is then expected to delete
+// the messages itself.
+func (b *deleteBatcher) enqueue(msgs ...loafergo.Message) bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -86,7 +87,7 @@ func (b *deleteBatcher) enqueue(msg loafergo.Message) bool {
 	}
 
 	select {
-	case b.in <- msg:
+	case b.in <- msgs:
 		return true
 	default:
 		return false
@@ -98,29 +99,37 @@ func (b *deleteBatcher) run(ctx context.Context) {
 	defer close(b.done)
 
 	batch := make([]loafergo.Message, 0, maxDeleteBatchSize)
+	var next []loafergo.Message
 	for {
-		select {
-		case <-ctx.Done():
-			b.shutdown(ctx)
-			return
-		case msg := <-b.in:
-			batch = b.collect(append(batch[:0], msg))
-			b.flushDetached(ctx, batch)
+		if next == nil {
+			select {
+			case <-ctx.Done():
+				b.shutdown(ctx)
+				return
+			case next = <-b.in:
+			}
 		}
+		batch, next = b.collect(append(batch[:0], next...))
+		b.flushDetached(ctx, batch)
 	}
 }
 
-// collect adds to batch whatever is already queued, without blocking, up to a full request.
-func (b *deleteBatcher) collect(batch []loafergo.Message) []loafergo.Message {
+// collect adds to batch whatever is already queued, without blocking, until it fills a
+// request. A unit that does not fit whole is returned as next, to open the following request,
+// rather than being split from its siblings.
+func (b *deleteBatcher) collect(batch []loafergo.Message) (full, next []loafergo.Message) {
 	for len(batch) < maxDeleteBatchSize {
 		select {
-		case msg := <-b.in:
-			batch = append(batch, msg)
+		case msgs := <-b.in:
+			if len(batch)+len(msgs) > maxDeleteBatchSize {
+				return batch, msgs
+			}
+			batch = append(batch, msgs...)
 		default:
-			return batch
+			return batch, nil
 		}
 	}
-	return batch
+	return batch, nil
 }
 
 // shutdown drains whatever is still queued and flushes it, so pending deletes are not
@@ -142,8 +151,8 @@ func (b *deleteBatcher) drainAll() []loafergo.Message {
 	var batch []loafergo.Message
 	for {
 		select {
-		case msg := <-b.in:
-			batch = append(batch, msg)
+		case msgs := <-b.in:
+			batch = append(batch, msgs...)
 		default:
 			return batch
 		}

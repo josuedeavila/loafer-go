@@ -2,6 +2,7 @@ package sqs
 
 import (
 	"strconv"
+	"time"
 
 	loafergo "github.com/josuedeavila/loafer-go/v2"
 )
@@ -31,6 +32,7 @@ type RouteConfig struct {
 	maxMessages        int32
 	waitTimeSeconds    int32
 	workerPoolSize     int32
+	deleteWindow       time.Duration
 	deleteBatchEnabled bool
 }
 
@@ -167,6 +169,34 @@ func RouteWithCustomGroupFields(v []string) LoadRouteConfigFunc {
 func RouteWithDeleteBatch() LoadRouteConfigFunc {
 	return func(rc *RouteConfig) {
 		rc.deleteBatchEnabled = true
+	}
+}
+
+// RouteWithDeleteBatchWindow enables RouteWithDeleteBatch and holds the deletes of each
+// ReceiveMessage call so they leave together in one DeleteMessageBatch request.
+//
+// Plain RouteWithDeleteBatch only groups deletes that happen to be committed while another
+// request is in flight, so a route handling a few messages per second still sends about one
+// request per message. With the window a receive of n messages costs one delete request
+// instead: the deletes are held until every message of the receive is done (committed,
+// failed or backed off) or until window has passed since the first one was committed,
+// whichever comes first.
+//
+// In FIFO queues a group is not served again while any of its messages is in flight, so
+// holding a delete until its group siblings of the same receive are done adds nothing to
+// that group; window bounds the delay a group can take from a slow sibling of another group.
+// Keep it far below the visibility timeout. A window of zero or less leaves the route as it
+// is, so it can be used as a switch.
+//
+// Close (called by the manager on shutdown) sends the held deletes right away. Handlers must
+// still be idempotent: a delete held when the process dies means the message is redelivered.
+func RouteWithDeleteBatchWindow(window time.Duration) LoadRouteConfigFunc {
+	return func(rc *RouteConfig) {
+		if window <= 0 {
+			return
+		}
+		rc.deleteBatchEnabled = true
+		rc.deleteWindow = window
 	}
 }
 
