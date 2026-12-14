@@ -164,8 +164,11 @@ below the visibility timeout. A window of zero or less is a no-op, so it works a
 Canceling the context given to `Manager.Run` stops receiving. Messages already handed to a
 worker are handled to the end, on a context that is not canceled, and committed; `Run`
 returns only after every route was closed, which sends the held deletes and waits for the
-batcher. Messages received but not handed to a worker yet are left for redelivery. Bound the
-wait on the caller side, below the orchestrator grace period.
+batcher. Messages received but not handed to a worker yet are left for redelivery.
+
+A handler that only stops on `ctx.Done()` now keeps running after the cancel. Set
+`loafergo.Config.DrainTimeout` below the orchestrator grace period: once it passes, the
+workers context is canceled and `Run` stops waiting for them.
 
 ---
 

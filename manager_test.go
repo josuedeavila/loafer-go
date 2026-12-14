@@ -292,3 +292,56 @@ func TestManager_Run_DrainsInFlightMessagesBeforeClosingTheRoute(t *testing.T) {
 	}
 	router.AssertExpectations(t)
 }
+
+// A handler that only stops on ctx.Done must not hold Run forever: past the DrainTimeout the
+// workers context is canceled and Run returns.
+func TestManager_Run_DrainTimeoutCancelsTheWorkers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	router := &closingRouter{Router: new(fake.Router), closed: make(chan struct{})}
+	message := new(fake.Message)
+	logger := new(fake.Logger)
+	logger.On("Log", mock.Anything).Return()
+
+	handling := make(chan struct{})
+	router.On("Configure", mock.Anything).Return(nil)
+	router.On("WorkerPoolSize", mock.Anything).Return(int32(1))
+	router.On("RunMode", mock.Anything).Return(loafergo.Parallel)
+	router.On("GetMessages", mock.Anything, logger).Return([]loafergo.Message{message}, nil).Once()
+	router.On("GetMessages", mock.Anything, logger).Return(nil, context.Canceled).Maybe()
+	router.On("HandlerMessage", mock.Anything, message).Run(func(args mock.Arguments) {
+		close(handling)
+		<-args.Get(0).(context.Context).Done()
+	}).Return(context.Canceled).Once()
+	message.On("Body").Return([]byte("body")).Maybe()
+	message.On("SystemAttributeByKey", mock.Anything).Return("").Maybe()
+	message.On("Identifier").Return("id").Maybe()
+
+	manager := loafergo.NewManager(&loafergo.Config{
+		Logger:       logger,
+		RetryTimeout: time.Second,
+		DrainTimeout: 50 * time.Millisecond,
+	})
+	manager.RegisterRoute(router)
+
+	go func() {
+		<-handling
+		cancel()
+	}()
+
+	returned := make(chan error, 1)
+	go func() { returned <- manager.Run(ctx) }()
+
+	select {
+	case err := <-returned:
+		assert.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after the drain timeout")
+	}
+	select {
+	case <-router.closed:
+	default:
+		t.Fatal("Run returned without closing the route")
+	}
+}

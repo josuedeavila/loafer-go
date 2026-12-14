@@ -44,7 +44,7 @@ func (m *Manager) GetRoutes() []Router {
 // Canceling ctx stops receiving. Messages already handed to a worker are still handled and
 // committed, on a context that is not canceled, and Run returns only after that, once every
 // route implementing RouteCloser was closed. Messages received but not yet handed to a worker are
-// left for redelivery. Bound the wait on the caller side if a handler may take too long.
+// left for redelivery. Config.DrainTimeout bounds the wait for the workers.
 func (m *Manager) Run(ctx context.Context) error {
 	if len(m.routes) == 0 {
 		return ErrNoRoute
@@ -76,8 +76,10 @@ func (m *Manager) runRoute(ctx context.Context, r Router) {
 	messageChs := make([]chan Message, workerCount)
 
 	// A message a worker took is finished even if ctx is canceled meanwhile: aborting the
-	// handler halfway would only get the message redelivered and handled again.
-	workCtx := context.WithoutCancel(ctx)
+	// handler halfway would only get the message redelivered and handled again. Only the
+	// DrainTimeout, once it passes, cancels it.
+	workCtx, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelWork()
 	var workers sync.WaitGroup
 	for i := 0; i < workerCount; i++ {
 		messageChs[i] = make(chan Message)
@@ -92,7 +94,7 @@ func (m *Manager) runRoute(ctx context.Context, r Router) {
 		for _, ch := range messageChs {
 			close(ch)
 		}
-		workers.Wait()
+		m.waitWorkers(&workers, cancelWork)
 		if c, ok := r.(RouteCloser); ok {
 			c.Close()
 		}
@@ -127,6 +129,33 @@ func (m *Manager) runRoute(ctx context.Context, r Router) {
 				}
 			}
 		}
+	}
+}
+
+// waitWorkers waits for the workers to finish the messages they took. Past Config.DrainTimeout
+// it cancels their context and stops waiting: a handler that ignores the cancellation must not
+// hold the shutdown forever.
+func (m *Manager) waitWorkers(workers *sync.WaitGroup, cancelWork context.CancelFunc) {
+	finished := make(chan struct{})
+	go func() {
+		workers.Wait()
+		close(finished)
+	}()
+
+	if m.config.DrainTimeout <= 0 {
+		<-finished
+		return
+	}
+
+	timer := time.NewTimer(m.config.DrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-finished:
+	case <-timer.C:
+		m.config.Logger.Log(fmt.Sprintf(
+			"drain_timeout: workers still busy after %s; canceling their context", m.config.DrainTimeout,
+		))
+		cancelWork()
 	}
 }
 
