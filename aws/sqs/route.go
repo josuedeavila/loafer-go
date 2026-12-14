@@ -121,7 +121,9 @@ func (r *route) startDeleteBatcher(ctx context.Context) {
 		// blocked on a delete round trip, which is more than one receive batch plus one
 		// in-flight Commit per worker. Benchmarking 2000 messages showed a buffer that
 		// size saturating and falling back to single deletes; the headroom below removes
-		// it, and costs only a few hundred pointers.
+		// it, and costs only a few hundred slices. The buffer counts units, not messages: a
+		// single Commit or the held deletes of a whole receive, so sized in messages it errs on
+		// the large side when deletes are held.
 		capacity := deleteBufferHeadroom * (int(r.maxMessages) + int(r.workerPoolSize) + maxDeleteBatchSize)
 		b := newDeleteBatcher(r.sqs, r.logger, r.queueURL, capacity)
 		r.batcher = b
