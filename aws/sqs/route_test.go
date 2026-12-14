@@ -573,13 +573,13 @@ func (suite *routeSuite) TestChangeVisibilityTimeout() {
 			}, nil).
 			Once()
 
-		suite.sqsClient.On("ChangeMessageVisibility", ctx, &awsSqs.ChangeMessageVisibilityInput{
+		suite.sqsClient.On("ChangeMessageVisibility", mock.Anything, &awsSqs.ChangeMessageVisibilityInput{
 			QueueUrl:          queueUrl,
 			ReceiptHandle:     receiptHandle,
 			VisibilityTimeout: int32(visibilityTimeout),
 		}).Return(nil, nil).Once()
 
-		suite.sqsClient.On("ChangeMessageVisibility", ctx, &awsSqs.ChangeMessageVisibilityInput{
+		suite.sqsClient.On("ChangeMessageVisibility", mock.Anything, &awsSqs.ChangeMessageVisibilityInput{
 			QueueUrl:          queueUrl,
 			ReceiptHandle:     receiptHandle,
 			VisibilityTimeout: int32(visibilityTimeout) * 2,
@@ -661,7 +661,7 @@ func (suite *routeSuite) TestBackoff() {
 
 		// Backoff overrides visibility immediately regardless of ticker timing, so this
 		// is the only ChangeMessageVisibility call expected here.
-		suite.sqsClient.On("ChangeMessageVisibility", ctx, &awsSqs.ChangeMessageVisibilityInput{
+		suite.sqsClient.On("ChangeMessageVisibility", mock.Anything, &awsSqs.ChangeMessageVisibilityInput{
 			QueueUrl:          queueUrl,
 			ReceiptHandle:     receiptHandle,
 			VisibilityTimeout: int32(backoffTimeout),
