@@ -155,8 +155,10 @@ func (r *route) GetMessages(ctx context.Context, logger loafergo.Logger) (messag
 		msg := newMessage(m)
 		msg.receiveBatch = batch
 		messages = append(messages, msg)
-		// change the message visibility
-		go r.changeMessageVisibility(ctx, msg, logger)
+		// change the message visibility. The watchdog outlives ctx: on shutdown the manager
+		// still finishes the messages workers took, and those need their visibility extended
+		// and their backoff applied. It ends when the message is dispatched.
+		go r.changeMessageVisibility(context.WithoutCancel(ctx), msg, logger)
 	}
 
 	return

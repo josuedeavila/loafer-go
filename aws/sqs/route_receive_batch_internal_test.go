@@ -241,3 +241,32 @@ func TestRoute_CloseWaitsForADeleteReleasedByTheWindow(t *testing.T) {
 	assert.True(t, deleted.Load(), "Close returned before the delete released by the window")
 	msgs[1].Dispatch()
 }
+
+// A message still being handled after shutdown keeps its visibility watchdog: a backoff
+// requested then is applied, not failed on the canceled receive context.
+func TestRoute_VisibilityWatchdogOutlivesTheReceiveContext(t *testing.T) {
+	r, client := newTestRoute(t, "test-queue", RouteWithDeleteBatch())
+	client.On("ReceiveMessage", mock.Anything, mock.Anything).Return(receiveOutput(1), nil).Once()
+
+	liveCtx := make(chan bool, 1)
+	client.On("ChangeMessageVisibility", mock.Anything, mock.Anything).Return(
+		func(ctx context.Context, _ *awsSqs.ChangeMessageVisibilityInput,
+			_ ...func(*awsSqs.Options)) (*awsSqs.ChangeMessageVisibilityOutput, error) {
+			liveCtx <- ctx.Err() == nil
+			return &awsSqs.ChangeMessageVisibilityOutput{}, nil
+		}).Once()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	msgs, err := r.GetMessages(ctx, loafergo.NoOpLogger{})
+	require.NoError(t, err)
+	cancel()
+
+	msgs[0].Backoff(time.Second)
+	select {
+	case live := <-liveCtx:
+		assert.True(t, live, "ChangeMessageVisibility ran on a canceled context")
+	case <-time.After(time.Second):
+		t.Fatal("the backoff was not applied")
+	}
+	msgs[0].Dispatch()
+}
