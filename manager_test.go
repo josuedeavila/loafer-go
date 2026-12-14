@@ -131,6 +131,25 @@ func TestManager_Run_RouteConfigurationError(t *testing.T) {
 	assert.EqualError(t, err, "config error")
 }
 
+// A route that fails to configure stops Run before any route starts receiving.
+func TestManager_Run_ConfigurationErrorStartsNoRoute(t *testing.T) {
+	first := new(fake.Router)
+	first.On("Configure", mock.Anything).Return(nil)
+	second := new(fake.Router)
+	second.On("Configure", mock.Anything).Return(errors.New("config error"))
+
+	logger := new(fake.Logger)
+	logger.On("Log", mock.Anything, mock.Anything).Return()
+
+	manager := loafergo.NewManager(&loafergo.Config{Logger: logger})
+	manager.RegisterRoutes([]loafergo.Router{first, second})
+
+	assert.EqualError(t, manager.Run(context.Background()), "config error")
+	time.Sleep(20 * time.Millisecond)
+	first.AssertNotCalled(t, "GetMessages", mock.Anything, mock.Anything)
+	first.AssertNotCalled(t, "WorkerPoolSize", mock.Anything)
+}
+
 func TestManager_Run_HandlerMessageError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

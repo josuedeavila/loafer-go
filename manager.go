@@ -50,17 +50,18 @@ func (m *Manager) Run(ctx context.Context) error {
 		return ErrNoRoute
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(len(m.routes))
-
-	for _, r := range m.routes {
-		route := r // avoid closure over loop variable
-
+	// Every route is configured before any starts, so a configuration error returns before
+	// a route is left running without Run waiting for it.
+	for _, route := range m.routes {
 		if err := route.Configure(ctx); err != nil {
 			m.config.Logger.Log("route configuration failed:", err)
 			return err
 		}
+	}
 
+	var wg sync.WaitGroup
+	wg.Add(len(m.routes))
+	for _, route := range m.routes {
 		go func() {
 			defer wg.Done()
 			m.runRoute(ctx, route)
