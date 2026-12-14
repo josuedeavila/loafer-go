@@ -10,13 +10,6 @@ import (
 
 const messageGroupID = "MessageGroupId"
 
-// Closer is implemented by routes that keep work going past Commit, such as deletes still
-// waiting to be sent. The manager closes a route once its workers are done, so nothing they
-// committed is lost on shutdown.
-type Closer interface {
-	Close()
-}
-
 // Manager coordinates multiple routes and startWorker pools.
 type Manager struct {
 	config *Config
@@ -50,7 +43,7 @@ func (m *Manager) GetRoutes() []Router {
 //
 // Canceling ctx stops receiving. Messages already handed to a worker are still handled and
 // committed, on a context that is not canceled, and Run returns only after that, once every
-// route implementing Closer was closed. Messages received but not yet handed to a worker are
+// route implementing RouteCloser was closed. Messages received but not yet handed to a worker are
 // left for redelivery. Bound the wait on the caller side if a handler may take too long.
 func (m *Manager) Run(ctx context.Context) error {
 	if len(m.routes) == 0 {
@@ -100,7 +93,7 @@ func (m *Manager) runRoute(ctx context.Context, r Router) {
 			close(ch)
 		}
 		workers.Wait()
-		if c, ok := r.(Closer); ok {
+		if c, ok := r.(RouteCloser); ok {
 			c.Close()
 		}
 	}()

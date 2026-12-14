@@ -20,6 +20,13 @@ type Router interface {
 	CustomGroupFields(ctx context.Context) []string
 }
 
+// RouteCloser is implemented by routes that keep work going past Commit, such as deletes still
+// waiting to be sent. The manager closes a route once its workers are done, so nothing they
+// committed is lost on shutdown.
+type RouteCloser interface {
+	Close()
+}
+
 // SQSClient represents the aws sqs client methods
 type SQSClient interface {
 	ChangeMessageVisibility(

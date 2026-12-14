@@ -234,7 +234,7 @@ func TestManager_Run_GetMessagesTemporaryError(t *testing.T) {
 	router.AssertExpectations(t)
 }
 
-// closingRouter is a fake.Router that also implements loafergo.Closer.
+// closingRouter is a fake.Router that also implements loafergo.RouteCloser.
 type closingRouter struct {
 	*fake.Router
 	closed chan struct{}
