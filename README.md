@@ -144,8 +144,8 @@ Two things to know before enabling it:
 ### Holding the deletes of a receive
 
 Opportunistic batching only pays off when each route handles many messages per second: with
-many consumers each handling a few, requests still carry about one entry. In production we
-measured 0.86 delete requests per message, against 1.00 without batching.
+many consumers each handling a few, requests still carry little more than one entry, and the
+delete bill barely moves.
 `sqs.RouteWithDeleteBatchWindow` makes a receive of n messages cost one delete request:
 
 ```go
