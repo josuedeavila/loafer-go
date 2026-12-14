@@ -34,6 +34,7 @@ type route struct {
 	deleteWindow       time.Duration
 	batcherOnce        sync.Once
 	heldMu             sync.Mutex
+	sending            sync.WaitGroup
 	visibilityTimeout  int32
 	maxMessages        int32
 	waitTimeSeconds    int32
@@ -224,6 +225,8 @@ func (r *route) Close() {
 		return
 	}
 	r.releaseHeld()
+	// a window that closed just before releaseHeld may still be deleting on its timer goroutine
+	r.sending.Wait()
 	<-r.batcher.done
 }
 

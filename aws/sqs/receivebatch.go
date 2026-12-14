@@ -65,15 +65,21 @@ func (b *receiveBatch) expire() {
 	b.route.sendDeletes(release)
 }
 
-// takeLocked empties the batch and stops its window. b.mu must be held.
+// takeLocked empties the batch and stops its window. b.mu must be held. A non-empty result
+// is counted in route.sending before the batch leaves the held set, so Close, which waits on
+// it, cannot miss deletes taken by a window closing concurrently; the caller must hand it to
+// sendDeletes.
 func (b *receiveBatch) takeLocked() []loafergo.Message {
+	release := b.held
+	b.held = nil
+	if len(release) > 0 {
+		b.route.sending.Add(1)
+	}
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
 		b.route.untrackHeld(b)
 	}
-	release := b.held
-	b.held = nil
 	return release
 }
 
@@ -110,6 +116,7 @@ func (r *route) sendDeletes(msgs []loafergo.Message) {
 	if len(msgs) == 0 {
 		return
 	}
+	defer r.sending.Done()
 	if r.batcher.enqueue(msgs...) {
 		return
 	}

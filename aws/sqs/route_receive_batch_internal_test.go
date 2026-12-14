@@ -3,6 +3,7 @@ package sqs
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -164,11 +165,10 @@ func TestRoute_CloseSendsHeldDeletesBeforeReturning(t *testing.T) {
 		t.Fatal("Close returned before sending the held deletes")
 	}
 	assert.Empty(t, r.held)
-	msgs[2].Dispatch()
 
 	// a late commit after Close is still deleted, in a batch of its own
-	r.sendDeletes([]loafergo.Message{testMessage("late")})
-	assert.Equal(t, []string{"late"}, nextBatch(t, calls, time.Second))
+	require.NoError(t, r.Commit(context.Background(), msgs[2]))
+	assert.Equal(t, []string{"handle-c"}, nextBatch(t, calls, time.Second))
 	client.AssertNotCalled(t, "DeleteMessage", mock.Anything, mock.Anything)
 }
 
@@ -201,4 +201,43 @@ func handlesOf(calls [][]types.DeleteMessageBatchRequestEntry) [][]string {
 		out = append(out, entryHandles(c))
 	}
 	return out
+}
+
+// A window that closes after the batcher shut down deletes on its timer goroutine: Close must
+// wait for that delete, or the process exits in the middle of it and the messages come back.
+func TestRoute_CloseWaitsForADeleteReleasedByTheWindow(t *testing.T) {
+	client := new(fake.SQSClient)
+	client.On("GetQueueUrl", mock.Anything, mock.Anything).
+		Return(&awsSqs.GetQueueUrlOutput{QueueUrl: aws.String(testQueueURL)}, nil)
+
+	var deleted atomic.Bool
+	started := make(chan struct{})
+	client.On("DeleteMessageBatch", mock.Anything, mock.Anything).Return(
+		func(_ context.Context, in *awsSqs.DeleteMessageBatchInput,
+			_ ...func(*awsSqs.Options)) (*awsSqs.DeleteMessageBatchOutput, error) {
+			close(started)
+			time.Sleep(100 * time.Millisecond)
+			deleted.Store(true)
+			return allSuccessful(in), nil
+		}).Once()
+
+	r, ok := NewRoute(&Config{
+		SQSClient: client,
+		QueueName: "test-queue",
+		Handler:   func(context.Context, loafergo.Message) error { return nil },
+	}, RouteWithDeleteBatchWindow(10*time.Millisecond)).(*route)
+	require.True(t, ok)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, r.Configure(ctx))
+	msgs := receive(t, r, client, 2)
+	cancel()
+	<-r.batcher.done
+
+	require.NoError(t, r.Commit(context.Background(), msgs[0]))
+	<-started
+	r.Close()
+
+	assert.True(t, deleted.Load(), "Close returned before the delete released by the window")
+	msgs[1].Dispatch()
 }
