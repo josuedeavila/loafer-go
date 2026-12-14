@@ -12,7 +12,8 @@ Loafer Go is a lightweight Go library designed for high-throughput and concurren
   - Parallel (loafergo.Parallel)
 - ✅ **SNS Producer** with support for both standard and FIFO topics
 - ✅ **SQS Batch Receive and Parallel Handling**
-- ✅ **Batched Deletes** (`sqs.RouteWithDeleteBatch`) — up to 10x fewer delete API calls
+- ✅ **Batched Deletes** (`sqs.RouteWithDeleteBatch`) — up to 10x fewer delete API calls,
+  also at low throughput per route with `sqs.RouteWithDeleteBatchWindow`
 - ✅ **Simple API** with clean abstractions and interfaces
 - ✅ **Test Coverage & Benchmarks**
 - ✅ **Fully Configurable** via functional options
@@ -139,6 +140,32 @@ Two things to know before enabling it:
 - **Handlers must be idempotent.** A delete still pending when the process dies means the
   message is redelivered — which is already true of SQS at-least-once delivery, but the
   window is slightly wider.
+
+### Holding the deletes of a receive
+
+Opportunistic batching only pays off when each route handles many messages per second: with
+many consumers each handling a few, requests still carry about one entry. In production we
+measured 0.86 delete requests per message, against 1.00 without batching.
+`sqs.RouteWithDeleteBatchWindow` makes a receive of n messages cost one delete request:
+
+```go
+sqs.RouteWithDeleteBatchWindow(200 * time.Millisecond) // also enables RouteWithDeleteBatch
+```
+
+The deletes of one `ReceiveMessage` are held until every message of it is done (committed,
+failed or backed off) or until the window has passed since the first one was committed, and
+then leave in a single request. In FIFO queues a group is not served again while any of its
+messages is in flight, so holding a delete until its group siblings are done costs that group
+nothing; the window bounds how long a slow sibling of another group delays it. Keep it far
+below the visibility timeout. A window of zero or less is a no-op, so it works as a switch.
+
+### Shutdown
+
+Canceling the context given to `Manager.Run` stops receiving. Messages already handed to a
+worker are handled to the end, on a context that is not canceled, and committed; `Run`
+returns only after every route was closed, which sends the held deletes and waits for the
+batcher. Messages received but not handed to a worker yet are left for redelivery. Bound the
+wait on the caller side, below the orchestrator grace period.
 
 ---
 

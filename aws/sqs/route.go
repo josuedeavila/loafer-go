@@ -22,15 +22,18 @@ const (
 
 type route struct {
 	sqs                loafergo.SQSClient
-	handler            loafergo.Handler
 	logger             loafergo.Logger
+	handler            loafergo.Handler
 	batcher            *deleteBatcher
+	held               map[*receiveBatch]struct{}
 	queueName          string
 	queueURL           string
 	customGroupFields  []string
 	extensionLimit     int
 	runMode            loafergo.Mode
+	deleteWindow       time.Duration
 	batcherOnce        sync.Once
+	heldMu             sync.Mutex
 	visibilityTimeout  int32
 	maxMessages        int32
 	waitTimeSeconds    int32
@@ -82,6 +85,8 @@ func NewRoute(config *Config, optFns ...func(config *RouteConfig)) loafergo.Rout
 		runMode:            cfg.runMode,
 		customGroupFields:  cfg.customGroupFields,
 		deleteBatchEnabled: cfg.deleteBatchEnabled,
+		deleteWindow:       cfg.deleteWindow,
+		held:               make(map[*receiveBatch]struct{}),
 	}
 }
 
@@ -140,8 +145,14 @@ func (r *route) GetMessages(ctx context.Context, logger loafergo.Logger) (messag
 		return
 	}
 
+	var batch *receiveBatch
+	if r.deleteWindow > 0 && r.batcher != nil && len(output.Messages) > 1 {
+		batch = newReceiveBatch(r, len(output.Messages))
+	}
+
 	for _, m := range output.Messages {
 		msg := newMessage(m)
+		msg.receiveBatch = batch
 		messages = append(messages, msg)
 		// change the message visibility
 		go r.changeMessageVisibility(ctx, msg, logger)
@@ -154,10 +165,21 @@ func (r *route) GetMessages(ctx context.Context, logger loafergo.Logger) (messag
 //
 // When the route was built with RouteWithDeleteBatch the message is handed to the delete
 // batcher and Commit returns nil immediately, without blocking the worker - the delete
-// outcome is logged by the batcher instead of being returned here.
+// outcome is logged by the batcher instead of being returned here. With
+// RouteWithDeleteBatchWindow the delete is first held with the rest of its receive.
 func (r *route) Commit(ctx context.Context, m loafergo.Message) error {
+	batch := receiveBatchOf(m)
+
 	// if the handler backed off the message, we should not delete it
 	if m.BackedOff() {
+		if batch != nil {
+			batch.settle(nil)
+		}
+		return nil
+	}
+
+	if batch != nil {
+		batch.settle(m)
 		return nil
 	}
 
@@ -185,9 +207,24 @@ func (r *route) HandlerMessage(ctx context.Context, msg loafergo.Message) error 
 	err := r.handler(ctx, msg)
 	if err != nil {
 		msg.Dispatch()
+		// a failed message is left for redelivery: it must not keep its siblings waiting
+		if batch := receiveBatchOf(msg); batch != nil {
+			batch.settle(nil)
+		}
 		return err
 	}
 	return nil
+}
+
+// Close sends every delete the route still holds and waits for the delete batcher to finish.
+// The manager calls it once the route workers are done, after the context given to Configure
+// was canceled; called before that, it blocks until that context is canceled.
+func (r *route) Close() {
+	if r.batcher == nil {
+		return
+	}
+	r.releaseHeld()
+	<-r.batcher.done
 }
 
 // WorkerPoolSize returns the router worker pool size

@@ -16,10 +16,11 @@ type sqsMessage struct {
 
 // message serves as a wrapper for sqs.Message as well as controls the error handling channel
 type message struct {
-	message         sqsMessage
 	backoffChannel  chan time.Duration
 	dispatched      chan bool
+	receiveBatch    *receiveBatch
 	originalMessage types.Message
+	message         sqsMessage
 	dispatchOnce    sync.Once
 	backedOff       bool
 }
